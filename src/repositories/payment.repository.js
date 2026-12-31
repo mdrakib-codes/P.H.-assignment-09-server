@@ -1,10 +1,12 @@
 import { ObjectId } from 'mongodb';
 import {
   adminPaymentQuerySchema,
+  customerPaymentQuerySchema,
   paymentSchema,
   stripeSessionIdSchema,
   transactionIdSchema
 } from '../validators/index.js';
+import { CASE_INSENSITIVE_EMAIL_COLLATION } from '../db/collations.js';
 import { toIncludeProjection } from '../utils/projections.js';
 import { BaseRepository } from './base.repository.js';
 
@@ -19,12 +21,25 @@ export const PAYMENT_ADMIN_FIELDS = Object.freeze([
   'createdAt',
   'updatedAt'
 ]);
+export const PAYMENT_CUSTOMER_HISTORY_FIELDS = Object.freeze([
+  '_id',
+  'bookingId',
+  'transactionId',
+  'serviceTitle',
+  'technicianName',
+  'amount',
+  'currency',
+  'paymentStatus',
+  'paidAt'
+]);
 const PAYMENT_INTERNAL_FIELDS = Object.freeze([
   'bookingId',
   'serviceTitle',
   'customerEmail',
+  'technicianName',
   'amount',
   'currency',
+  'transactionId',
   'stripeSessionId',
   'paymentStatus',
   'paidAt',
@@ -33,6 +48,9 @@ const PAYMENT_INTERNAL_FIELDS = Object.freeze([
 ]);
 
 const PAYMENT_ADMIN_PROJECTION = Object.freeze(toIncludeProjection(PAYMENT_ADMIN_FIELDS));
+const PAYMENT_CUSTOMER_HISTORY_PROJECTION = Object.freeze(
+  toIncludeProjection(PAYMENT_CUSTOMER_HISTORY_FIELDS)
+);
 const PAYMENT_INTERNAL_PROJECTION = Object.freeze(
   toIncludeProjection(PAYMENT_INTERNAL_FIELDS)
 );
@@ -111,6 +129,24 @@ export class PaymentRepository extends BaseRepository {
         totalRevenue: Math.round(totalRevenue * 100) / 100
       };
     });
+  }
+
+  async findAllForCustomer(email, query) {
+    const customerEmail = this.normalizeEmail(email).toLowerCase();
+    const normalized = this.validateQuery(customerPaymentQuerySchema, query);
+
+    return this.execute((collection) =>
+      this.readPaginated(
+        collection,
+        { customerEmail },
+        {
+          query: normalized,
+          sort: { paidAt: -1, _id: -1 },
+          projection: PAYMENT_CUSTOMER_HISTORY_PROJECTION,
+          collation: CASE_INSENSITIVE_EMAIL_COLLATION
+        }
+      )
+    );
   }
 
   async findByBookingId(bookingId) {

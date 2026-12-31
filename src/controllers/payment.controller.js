@@ -10,18 +10,21 @@ import { sendSuccess } from '../utils/apiResponse.js';
 import { pickAllowedFields } from '../utils/projections.js';
 import {
   checkoutSessionInputSchema,
+  customerPaymentQuerySchema,
   emailSchema,
   objectIdSchema,
   PAYMENT_CURRENCIES,
   paymentVerificationQuerySchema,
   stripeSessionIdSchema
 } from '../validators/index.js';
+import { PAYMENT_CUSTOMER_HISTORY_FIELDS } from '../repositories/payment.repository.js';
 
 const defaultGetActor = (req) => req.actor;
 const PAYMENT_CURRENCY = PAYMENT_CURRENCIES[0];
 const PAYMENT_CUSTOMER_RESPONSE_FIELDS = Object.freeze([
   'bookingId',
   'serviceTitle',
+  'transactionId',
   'amount',
   'currency',
   'paymentStatus',
@@ -51,6 +54,9 @@ const parseInput = (schema, value, code, message) => {
 
 const paymentResponse = (payment) =>
   pickAllowedFields(payment, PAYMENT_CUSTOMER_RESPONSE_FIELDS);
+
+const paymentHistoryResponse = (payment) =>
+  pickAllowedFields(payment, PAYMENT_CUSTOMER_HISTORY_FIELDS);
 
 const bookingPaymentResponse = (booking) =>
   pickAllowedFields(booking, PAYMENT_BOOKING_RESPONSE_FIELDS);
@@ -181,7 +187,8 @@ export const createPaymentController = ({
   }) => {
     if (
       session?.object !== 'checkout.session' ||
-      (session.mode && session.mode !== 'payment')
+      session.mode !== 'payment' ||
+      session.status !== 'complete'
     ) {
       throw new AppError(409, 'INVALID_STRIPE_SESSION', 'Invalid Stripe session.');
     }
@@ -595,6 +602,22 @@ export const createPaymentController = ({
       return sendSuccess(res, {
         message: 'Payment verified successfully.',
         ...paymentResultResponse(result)
+      });
+    },
+    listCustomerPayments: async (req, res) => {
+      const { user } = await requireCustomer(req);
+      const query = parseInput(
+        customerPaymentQuerySchema,
+        req.query,
+        'INVALID_PAYMENT_QUERY',
+        'Invalid payment query.'
+      );
+      const result = await payments.findAllForCustomer(user.email, query);
+
+      return sendSuccess(res, {
+        message: 'Payments retrieved successfully.',
+        ...result,
+        items: result.items.map(paymentHistoryResponse)
       });
     },
     handleWebhookEvent: async (event) => {

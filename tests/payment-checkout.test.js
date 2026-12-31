@@ -211,6 +211,7 @@ const createStripeStub = ({ failCreate = false } = {}) => {
 const startServer = async ({
   users = [customerUser, otherCustomerUser, technicianUser],
   bookings = [],
+  payments = [],
   actor = customerActor,
   attachActor = true,
   stripeClient = createStripeStub(),
@@ -218,7 +219,7 @@ const startServer = async ({
 } = {}) => {
   const userCollection = makeCollection([...users]);
   const bookingCollection = makeCollection([...bookings]);
-  const paymentCollection = makeCollection([]);
+  const paymentCollection = makeCollection([...payments]);
   const usersRepository = new UserRepository({
     collectionFactory: () => userCollection
   });
@@ -293,7 +294,7 @@ test('payment route factory requires injected requireActor and has no default ro
   assert.equal('default' in paymentRoutesModule, false);
 });
 
-test('default application does not mount private payment routes', async () => {
+test('default application requires authentication for private payment routes', async () => {
   const server = defaultApp.listen(0);
   servers.push(server);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -302,12 +303,15 @@ test('default application does not mount private payment routes', async () => {
   const checkout = await postJson(`${baseUrl}/create-checkout-session`, {
     bookingId: new ObjectId().toHexString()
   });
-  const verify = await request(`${baseUrl}/verify?session_id=cs_test_unmounted`);
+  const verify = await request(`${baseUrl}/verify?session_id=cs_test_private_routes`);
+  const history = await request(`${baseUrl}/my`);
 
-  assert.equal(checkout.status, 404);
-  assert.equal(checkout.body.error.code, 'ROUTE_NOT_FOUND');
-  assert.equal(verify.status, 404);
-  assert.equal(verify.body.error.code, 'ROUTE_NOT_FOUND');
+  assert.equal(checkout.status, 401);
+  assert.equal(checkout.body.error.code, 'UNAUTHORIZED');
+  assert.equal(verify.status, 401);
+  assert.equal(verify.body.error.code, 'UNAUTHORIZED');
+  assert.equal(history.status, 401);
+  assert.equal(history.body.error.code, 'UNAUTHORIZED');
 });
 
 test('missing or malformed actor fails closed with 401 even with identity headers', async () => {
@@ -398,6 +402,72 @@ test('customer cannot start checkout for another customer booking', async () => 
 
   assert.equal(response.status, 404);
   assert.equal(response.body.error.code, 'NOT_FOUND');
+});
+
+test('customer payment history returns only the authenticated customer records', async () => {
+  const customerPayment = {
+    _id: new ObjectId(),
+    bookingId: new ObjectId(),
+    transactionId: 'pi_customer_123',
+    serviceTitle: 'Phone screen repair',
+    technicianName: technicianUser.name,
+    customerEmail: customerUser.email,
+    amount: 75.5,
+    currency: 'usd',
+    stripeSessionId: 'cs_test_customer',
+    paymentStatus: 'paid',
+    paidAt: new Date('2026-02-02T00:00:00.000Z'),
+    passwordHash: 'must-not-be-returned'
+  };
+  const otherPayment = {
+    ...customerPayment,
+    _id: new ObjectId(),
+    bookingId: new ObjectId(),
+    transactionId: 'pi_other_123',
+    customerEmail: otherCustomerUser.email,
+    stripeSessionId: 'cs_test_other'
+  };
+  const { baseUrl } = await startServer({ payments: [customerPayment, otherPayment] });
+
+  const response = await request(`${baseUrl}/my`);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.total, 1);
+  assert.equal(response.body.items.length, 1);
+  assert.deepEqual(Object.keys(response.body.items[0]).sort(), [
+    '_id',
+    'amount',
+    'bookingId',
+    'currency',
+    'paidAt',
+    'paymentStatus',
+    'serviceTitle',
+    'technicianName',
+    'transactionId'
+  ]);
+  assert.equal(response.body.items[0].transactionId, 'pi_customer_123');
+  assert.equal(response.body.items[0].serviceTitle, 'Phone screen repair');
+  assert.equal(response.body.items[0].technicianName, technicianUser.name);
+  assert.equal(response.body.items[0].paidAt, '2026-02-02T00:00:00.000Z');
+  assert.equal(response.body.items[0].customerEmail, undefined);
+  assert.equal(response.body.items[0].stripeSessionId, undefined);
+  assert.equal(response.body.items[0].passwordHash, undefined);
+});
+
+test('customer payment history rejects ownership filters and returns an empty result', async () => {
+  const { baseUrl } = await startServer();
+
+  const empty = await request(`${baseUrl}/my`);
+  const ownershipOverride = await request(
+    `${baseUrl}/my?customerEmail=${encodeURIComponent(otherCustomerUser.email)}`
+  );
+
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.items, []);
+  assert.equal(empty.body.total, 0);
+  assert.equal(empty.body.totalPages, 0);
+  assert.equal(ownershipOverride.status, 400);
+  assert.equal(ownershipOverride.body.error.code, 'INVALID_PAYMENT_QUERY');
 });
 
 test('checkout validates booking id and missing booking', async () => {

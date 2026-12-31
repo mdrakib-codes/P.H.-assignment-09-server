@@ -89,12 +89,14 @@ const makeSession = ({
   bookingId,
   amount = 7550,
   currency = 'usd',
+  status = 'complete',
   paymentStatus = 'paid',
   customerEmail = customerUser.email,
   paymentIntent = 'pi_test_123'
 } = {}) => ({
   id,
   object: 'checkout.session',
+  status,
   mode: 'payment',
   payment_status: paymentStatus,
   amount_total: amount,
@@ -245,6 +247,7 @@ const createStripeStub = ({ event = null, retrieveSession = null } = {}) => {
     webhooks: {
       constructEvent(rawBody, signature, secret) {
         calls.construct.push({
+          rawBodyIsBuffer: Buffer.isBuffer(rawBody),
           rawBody: Buffer.isBuffer(rawBody) ? rawBody.toString() : String(rawBody),
           signature,
           secret
@@ -421,6 +424,7 @@ test('valid signed event records payment and marks booking paid', async () => {
   assert.equal(paymentCollection.documents[0].paymentStatus, 'paid');
   assert.equal(bookingCollection.documents[0].paymentStatus, 'paid');
   assert.equal(stripeClient.calls.construct[0].secret, webhookSecret);
+  assert.equal(stripeClient.calls.construct[0].rawBodyIsBuffer, true);
 });
 
 test('missing invalid and malformed signatures are rejected', async () => {
@@ -466,6 +470,60 @@ test('unsupported and unpaid events are ignored safely', async () => {
   assert.equal(unsupported.body.ignored, true);
   assert.equal(unpaid.status, 200);
   assert.equal(unpaid.body.ignored, true);
+  assert.equal(paymentCollection.documents.length, 0);
+  assert.equal(bookingCollection.documents[0].paymentStatus, 'unpaid');
+});
+
+test('incomplete sessions are rejected and expired events are ignored', async () => {
+  const booking = makeBooking();
+  const incompleteSession = makeSession({ bookingId: booking._id, status: 'open' });
+  const expiredSession = makeSession({ bookingId: booking._id, status: 'expired' });
+  const stripeClient = createStripeStub({
+    event: (rawBody) => JSON.parse(rawBody.toString())
+  });
+  const { webhookUrl, paymentCollection, bookingCollection } = await startServer({
+    bookings: [booking],
+    stripeClient
+  });
+
+  const incomplete = await postRaw(
+    webhookUrl,
+    JSON.stringify(makeEvent(incompleteSession))
+  );
+  const expired = await postRaw(
+    webhookUrl,
+    JSON.stringify(makeEvent(expiredSession, 'checkout.session.expired'))
+  );
+
+  assert.equal(incomplete.status, 409);
+  assert.equal(incomplete.body.error.code, 'INVALID_STRIPE_SESSION');
+  assert.equal(expired.status, 200);
+  assert.equal(expired.body.ignored, true);
+  assert.equal(paymentCollection.documents.length, 0);
+  assert.equal(bookingCollection.documents[0].paymentStatus, 'unpaid');
+});
+
+test('sessions without payment mode are rejected', async () => {
+  const booking = makeBooking();
+  const subscriptionSession = {
+    ...makeSession({ bookingId: booking._id }),
+    mode: 'subscription'
+  };
+  const stripeClient = createStripeStub({
+    event: (rawBody) => JSON.parse(rawBody.toString())
+  });
+  const { webhookUrl, paymentCollection, bookingCollection } = await startServer({
+    bookings: [booking],
+    stripeClient
+  });
+
+  const response = await postRaw(
+    webhookUrl,
+    JSON.stringify(makeEvent(subscriptionSession))
+  );
+
+  assert.equal(response.status, 409);
+  assert.equal(response.body.error.code, 'INVALID_STRIPE_SESSION');
   assert.equal(paymentCollection.documents.length, 0);
   assert.equal(bookingCollection.documents[0].paymentStatus, 'unpaid');
 });
@@ -547,13 +605,15 @@ test('amount currency and unknown booking mismatches are rejected', async () => 
 test('duplicate webhook delivery is idempotent', async () => {
   const booking = makeBooking();
   const session = makeSession({ bookingId: booking._id });
+  const event = makeEvent(session);
   const { webhookUrl, paymentCollection, bookingCollection } = await startServer({
     bookings: [booking],
-    stripeClient: createStripeStub({ event: makeEvent(session) })
+    stripeClient: createStripeStub({ event })
   });
 
-  const first = await postRaw(webhookUrl, JSON.stringify(makeEvent(session)));
-  const second = await postRaw(webhookUrl, JSON.stringify(makeEvent(session)));
+  const eventBody = JSON.stringify(event);
+  const first = await postRaw(webhookUrl, eventBody);
+  const second = await postRaw(webhookUrl, eventBody);
 
   assert.equal(first.status, 200);
   assert.equal(second.status, 200);
@@ -590,10 +650,11 @@ test('success verification followed by webhook does not duplicate', async () => 
     'currency',
     'paidAt',
     'paymentStatus',
-    'serviceTitle'
+    'serviceTitle',
+    'transactionId'
   ]);
   assert.equal(verified.body.payment.stripeSessionId, undefined);
-  assert.equal(verified.body.payment.transactionId, undefined);
+  assert.equal(verified.body.payment.transactionId, 'pi_test_123');
   assert.equal(verified.body.payment.customerEmail, undefined);
   assert.equal(verified.body.booking.customerEmail, undefined);
   assert.equal(webhook.status, 200);
