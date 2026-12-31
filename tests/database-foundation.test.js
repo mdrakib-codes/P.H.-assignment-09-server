@@ -15,12 +15,46 @@ const makeFakeDb = ({ namespaceExists = false } = {}) => {
   const created = [];
   const indexCalls = [];
   const dropped = [];
+  const droppedIndexes = [];
   const collections = new Map();
+
+  const normalizeCollation = (collation) =>
+    collation
+      ? {
+          locale: collation.locale,
+          caseLevel: collation.caseLevel ?? false,
+          caseFirst: collation.caseFirst ?? 'off',
+          strength: collation.strength ?? 3,
+          numericOrdering: collation.numericOrdering ?? false,
+          alternate: collation.alternate ?? 'non-ignorable',
+          maxVariable: collation.maxVariable ?? 'punct',
+          normalization: collation.normalization ?? false,
+          backwards: collation.backwards ?? false
+        }
+      : null;
+
+  const optionsOf = (definition) =>
+    JSON.stringify({
+      unique: definition.unique ?? false,
+      sparse: definition.sparse ?? false,
+      partialFilterExpression: definition.partialFilterExpression ?? null,
+      collation: normalizeCollation(definition.collation)
+    });
+
+  const listedIndex = (definition) => ({
+    name: definition.name,
+    key: definition.key,
+    unique: definition.unique ?? false,
+    sparse: definition.sparse ?? false,
+    partialFilterExpression: definition.partialFilterExpression ?? null,
+    collation: definition.collation ?? null
+  });
 
   return {
     created,
     indexCalls,
     dropped,
+    droppedIndexes,
     async createCollection(name) {
       if (namespaceExists) {
         const error = new Error('collection already exists');
@@ -31,10 +65,51 @@ const makeFakeDb = ({ namespaceExists = false } = {}) => {
     },
     collection(name) {
       if (!collections.has(name)) {
+        const indexes = new Map();
         collections.set(name, {
           async createIndexes(definitions) {
+            for (const definition of definitions) {
+              const existing = indexes.get(definition.name);
+
+              if (existing && optionsOf(existing) !== optionsOf(definition)) {
+                const error = new Error('index options conflict');
+                error.code = 85;
+                throw error;
+              }
+
+              const equivalentWithDifferentName = [...indexes.values()].find(
+                (index) =>
+                  index.name !== definition.name &&
+                  JSON.stringify(index.key) === JSON.stringify(definition.key) &&
+                  optionsOf(index) === optionsOf(definition)
+              );
+
+              if (equivalentWithDifferentName) {
+                const error = new Error(
+                  `Index already exists with a different name: ${equivalentWithDifferentName.name}`
+                );
+                error.code = 85;
+                throw error;
+              }
+
+              indexes.set(definition.name, definition);
+            }
+
             indexCalls.push({ name, definitions });
             return definitions.map((definition) => definition.name);
+          },
+          listIndexes() {
+            return { toArray: async () => [...indexes.values()].map(listedIndex) };
+          },
+          async dropIndex(indexName) {
+            if (!indexes.has(indexName)) {
+              const error = new Error('index not found');
+              error.code = 27;
+              throw error;
+            }
+
+            indexes.delete(indexName);
+            droppedIndexes.push(indexName);
           }
         });
       }
@@ -170,7 +245,7 @@ test('initialization surfaces unexpected database errors', async () => {
   await assert.rejects(() => initializeCollectionsAndIndexes(db), /permission denied/);
 });
 
-test('users email index is unique and aligned with BetterAuth index naming', () => {
+test('users email index is unique and case-insensitive', () => {
   const emailIndex = INDEX_DEFINITIONS.users.find(
     (definition) => definition.name === 'user_email_uidx'
   );
@@ -178,6 +253,102 @@ test('users email index is unique and aligned with BetterAuth index naming', () 
   assert.ok(emailIndex);
   assert.equal(emailIndex.unique, true);
   assert.deepEqual(emailIndex.key, { email: 1 });
+  assert.deepEqual(emailIndex.collation, CASE_INSENSITIVE_EMAIL_COLLATION);
+  assert.deepEqual(emailIndex.collation, { locale: 'en', strength: 2 });
+});
+
+test('legacy case-sensitive user email index is migrated without dropping data', async () => {
+  const db = makeFakeDb();
+  const users = db.collection('users');
+
+  await users.createIndexes([
+    { name: 'user_email_uidx', key: { email: 1 }, unique: true }
+  ]);
+
+  const result = await initializeCollectionsAndIndexes(db);
+  const currentEmailIndex = (await users.listIndexes().toArray()).find(
+    (index) => index.name === 'user_email_uidx'
+  );
+
+  assert.deepEqual(db.dropped, []);
+  assert.equal(result.indexes.users.includes('user_email_uidx'), true);
+  assert.ok(db.droppedIndexes.includes('user_email_uidx'));
+  assert.ok(db.droppedIndexes.includes('user_email_uidx_ci_migration'));
+  assert.deepEqual(currentEmailIndex.collation, CASE_INSENSITIVE_EMAIL_COLLATION);
+});
+
+test('initialization reuses a leftover equivalent migration email index', async () => {
+  const db = makeFakeDb();
+  const users = db.collection('users');
+
+  await users.createIndexes([
+    {
+      name: 'user_email_uidx_ci_migration',
+      key: { email: 1 },
+      unique: true,
+      collation: {
+        locale: 'en',
+        caseLevel: false,
+        caseFirst: 'off',
+        strength: 2,
+        numericOrdering: false,
+        alternate: 'non-ignorable',
+        maxVariable: 'punct',
+        normalization: false,
+        backwards: false,
+        version: 'test-version'
+      }
+    }
+  ]);
+
+  const result = await initializeCollectionsAndIndexes(db);
+  const indexes = await users.listIndexes().toArray();
+  const currentEmailIndex = indexes.find((index) => index.name === 'user_email_uidx');
+
+  assert.equal(result.indexes.users.includes('user_email_uidx'), true);
+  assert.ok(currentEmailIndex);
+  assert.equal(currentEmailIndex.unique, true);
+  assert.deepEqual(currentEmailIndex.key, { email: 1 });
+  assert.deepEqual(currentEmailIndex.collation, CASE_INSENSITIVE_EMAIL_COLLATION);
+  assert.equal(indexes.some((index) => index.name === 'user_email_uidx_ci_migration'), false);
+  assert.ok(db.droppedIndexes.includes('user_email_uidx_ci_migration'));
+  assert.deepEqual(db.dropped, []);
+});
+
+test('initialization does not drop an incompatible migration email index', async () => {
+  const db = makeFakeDb();
+  const users = db.collection('users');
+
+  await users.createIndexes([
+    { name: 'user_email_uidx', key: { email: 1 }, unique: true },
+    {
+      name: 'user_email_uidx_ci_migration',
+      key: { email: 1 },
+      unique: true,
+      sparse: true,
+      collation: CASE_INSENSITIVE_EMAIL_COLLATION
+    }
+  ]);
+
+  await assert.rejects(
+    () => initializeCollectionsAndIndexes(db),
+    /index options conflict/
+  );
+
+  const indexes = await users.listIndexes().toArray();
+  assert.deepEqual(
+    indexes.map((index) => index.name).sort(),
+    ['user_email_uidx', 'user_email_uidx_ci_migration']
+  );
+  assert.deepEqual(db.droppedIndexes, []);
+  assert.deepEqual(db.dropped, []);
+});
+
+test('Vercel entrypoint connects without running database DDL', async () => {
+  const source = await readFile(new URL('../api/index.js', import.meta.url), 'utf8');
+
+  assert.match(source, /connectDatabase/);
+  assert.doesNotMatch(source, /initializeDatabase/);
 });
 
 test('active booking index enforces one booking per email-service pair with case-insensitive email', () => {

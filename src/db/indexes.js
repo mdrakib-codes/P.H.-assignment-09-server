@@ -3,7 +3,12 @@ import { CASE_INSENSITIVE_EMAIL_COLLATION } from './collations.js';
 
 export const INDEX_DEFINITIONS = Object.freeze({
   users: [
-    { name: 'user_email_uidx', key: { email: 1 }, unique: true },
+    {
+      name: 'user_email_uidx',
+      key: { email: 1 },
+      unique: true,
+      collation: CASE_INSENSITIVE_EMAIL_COLLATION
+    },
     { name: 'user_role_idx', key: { role: 1 } }
   ],
   services: [
