@@ -415,6 +415,9 @@ test('rate-limit environment settings use safe defaults', () => {
     NODE_ENV: 'production',
     CLIENT_ORIGIN: 'https://app.example.com',
     MONGODB_URI: 'mongodb://127.0.0.1:27017/fixmate_test',
+    BETTER_AUTH_SECRET: 'test_better_auth_secret_0123456789',
+    BETTER_AUTH_URL: 'https://api.example.com',
+    JWT_SECRET: 'test_better_auth_secret_0123456789',
     STRIPE_SECRET_KEY: 'sk_test_ABC123',
     STRIPE_WEBHOOK_SECRET: 'whsec_ABC456'
   });

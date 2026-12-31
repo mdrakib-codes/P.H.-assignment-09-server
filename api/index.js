@@ -1,6 +1,19 @@
 import app from '../src/app.js';
-import { initializeDatabase } from '../src/db/index.js';
+import { connectDatabase } from '../src/config/database.js';
 
-await initializeDatabase();
+let databaseConnection;
 
-export default app;
+const ensureDatabaseConnection = async () => {
+  if (!databaseConnection) {
+    databaseConnection = connectDatabase().catch(() => {
+      databaseConnection = undefined;
+    });
+  }
+
+  await databaseConnection;
+};
+
+export default async (request, response) => {
+  await ensureDatabaseConnection();
+  return app(request, response);
+};

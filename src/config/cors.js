@@ -15,8 +15,8 @@ export const corsOptions = {
       new AppError(403, 'ORIGIN_NOT_ALLOWED', 'Origin is not allowed by CORS.')
     );
   },
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: false,
+  credentials: true,
   optionsSuccessStatus: 204
 };

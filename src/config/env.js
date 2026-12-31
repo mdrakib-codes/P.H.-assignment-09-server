@@ -21,6 +21,18 @@ const allowedOrigins =
       ? configuredOrigins
       : developmentDefaults;
 
+const configuredBetterAuthOrigins = (raw.BETTER_AUTH_TRUSTED_ORIGINS || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean)
+  .map((origin) => new URL(origin).origin);
+const betterAuthUrl = raw.BETTER_AUTH_URL
+  ? new URL(raw.BETTER_AUTH_URL).origin
+  : `http://localhost:${raw.PORT}`;
+const betterAuthTrustedOrigins = [
+  ...new Set([betterAuthUrl, ...allowedOrigins, ...configuredBetterAuthOrigins])
+];
+
 const mongodbDnsServers = (raw.MONGODB_DNS_SERVERS || '')
   .split(',')
   .map((server) => server.trim())
@@ -42,9 +54,15 @@ export const env = Object.freeze({
   allowedOrigins: [...new Set(allowedOrigins)],
   isProduction: raw.NODE_ENV === 'production',
   isTest: raw.NODE_ENV === 'test',
+  betterAuthSecret: raw.BETTER_AUTH_SECRET || undefined,
+  betterAuthUrl,
+  betterAuthTrustedOrigins,
+  jwtSecret: raw.JWT_SECRET || undefined,
+  jwtTtlSeconds: raw.JWT_TTL_SECONDS,
   mongodbUri: raw.MONGODB_URI,
   mongodbDbName,
   mongodbDnsServers,
+  initializationPingTimeoutMs: raw.INITIALIZATION_PING_TIMEOUT_MS,
   stripeSecretKey: raw.STRIPE_SECRET_KEY ?? '',
   stripeWebhookSecret: raw.STRIPE_WEBHOOK_SECRET ?? '',
   imgbbApiKey: raw.IMGBB_API_KEY ?? '',

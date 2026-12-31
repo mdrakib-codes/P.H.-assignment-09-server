@@ -32,7 +32,7 @@ after(async () => {
   );
 });
 
-test('default app keeps private routers unmounted while public routes remain available', async () => {
+test('default app keeps public routes available after private route mounting', async () => {
   serviceRepository.findPublicServices = async () => ({
     items: [],
     total: 0,
@@ -41,35 +41,6 @@ test('default app keeps private routers unmounted while public routes remain ava
     totalPages: 0
   });
   const baseUrl = await startServer();
-  const privateRoutes = [
-    ['GET', '/api/bookings/my', 404, 'ROUTE_NOT_FOUND'],
-    ['POST', '/api/bookings', 404, 'ROUTE_NOT_FOUND'],
-    ['PATCH', '/api/bookings/64b7f1c2a3d4e5f60718293a/cancel', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/bookings/technician', 404, 'ROUTE_NOT_FOUND'],
-    ['PATCH', '/api/bookings/64b7f1c2a3d4e5f60718293a/status', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/services/technician', 400, 'INVALID_OBJECT_ID'],
-    ['POST', '/api/services', 404, 'ROUTE_NOT_FOUND'],
-    ['PATCH', '/api/services/64b7f1c2a3d4e5f60718293a/availability', 404, 'ROUTE_NOT_FOUND'],
-    ['PATCH', '/api/services/64b7f1c2a3d4e5f60718293a', 404, 'ROUTE_NOT_FOUND'],
-    ['DELETE', '/api/services/64b7f1c2a3d4e5f60718293a', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/admin/users', 404, 'ROUTE_NOT_FOUND'],
-    ['PATCH', '/api/users/profile', 404, 'ROUTE_NOT_FOUND'],
-    ['POST', '/api/uploads/imgbb', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/admin/services', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/admin/bookings', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/admin/payments', 404, 'ROUTE_NOT_FOUND'],
-    ['POST', '/api/payments/create-checkout-session', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/api/payments/verify', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/payment/success?session_id=cs_test_route_boundary', 404, 'ROUTE_NOT_FOUND'],
-    ['GET', '/payment/cancel?session_id=cs_test_route_boundary', 404, 'ROUTE_NOT_FOUND']
-  ];
-
-  for (const [method, path, status, code] of privateRoutes) {
-    const response = await fetch(`${baseUrl}${path}`, { method });
-    const body = await response.json();
-    assert.equal(response.status, status, `${method} ${path}`);
-    assert.equal(body.error.code, code, `${method} ${path}`);
-  }
 
   const health = await fetch(`${baseUrl}/api/health/live`);
   const healthBody = await health.json();
@@ -81,6 +52,21 @@ test('default app keeps private routers unmounted while public routes remain ava
   assert.equal(services.status, 200);
   assert.equal(servicesBody.success, true);
   assert.deepEqual(servicesBody.items, []);
+
+  const missing = await fetch(`${baseUrl}/api/not-a-route`);
+  const missingBody = await missing.json();
+  assert.equal(missing.status, 404);
+  assert.equal(missingBody.error.code, 'ROUTE_NOT_FOUND');
+
+  for (const path of [
+    '/payment/success?session_id=cs_test_route_boundary',
+    '/payment/cancel?session_id=cs_test_route_boundary'
+  ]) {
+    const response = await fetch(`${baseUrl}${path}`);
+    const body = await response.json();
+    assert.equal(response.status, 404, path);
+    assert.equal(body.error.code, 'ROUTE_NOT_FOUND', path);
+  }
 });
 
 test('default app webhook verifies signatures and returns only a minimal acknowledgement', async () => {

@@ -18,6 +18,7 @@ const isValidOrigin = (origin) => {
     return (
       ['http:', 'https:'].includes(parsed.protocol) &&
       parsed.hostname.length > 0 &&
+      !origin.includes('*') &&
       (parsed.pathname === '/' || parsed.pathname === '') &&
       !parsed.search &&
       !parsed.hash
@@ -35,6 +36,12 @@ const envSchema = z
     CLIENT_ORIGINS: z.string().trim().optional(),
     MONGODB_URI: z.string().trim().min(1, 'MONGODB_URI is required.'),
     MONGODB_DNS_SERVERS: z.string().trim().optional(),
+    INITIALIZATION_PING_TIMEOUT_MS: z.coerce.number().int().min(1).max(30000).default(1000),
+    BETTER_AUTH_SECRET: z.string().trim().optional(),
+    BETTER_AUTH_URL: z.string().trim().optional(),
+    BETTER_AUTH_TRUSTED_ORIGINS: z.string().trim().optional(),
+    JWT_SECRET: z.string().trim().optional(),
+    JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
     STRIPE_SECRET_KEY: z.string().trim().optional(),
     STRIPE_WEBHOOK_SECRET: z.string().trim().optional(),
     IMGBB_API_KEY: z.string().trim().optional(),
@@ -90,6 +97,83 @@ const envSchema = z
         code: 'custom',
         path: ['CLIENT_ORIGIN'],
         message: 'CLIENT_ORIGIN or CLIENT_ORIGINS is required in production.'
+      });
+    }
+
+    if (value.NODE_ENV === 'production' && !value.BETTER_AUTH_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_SECRET'],
+        message: 'BETTER_AUTH_SECRET is required in production.'
+      });
+    } else if (
+      value.BETTER_AUTH_SECRET &&
+      (PLACEHOLDER_PATTERN.test(value.BETTER_AUTH_SECRET) ||
+        /replace[_-]?me/i.test(value.BETTER_AUTH_SECRET))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_SECRET'],
+        message: 'Replace the BETTER_AUTH_SECRET placeholder with a real server-side secret.'
+      });
+    } else if (value.BETTER_AUTH_SECRET && value.BETTER_AUTH_SECRET.length < 32) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_SECRET'],
+        message: 'BETTER_AUTH_SECRET must be at least 32 characters.'
+      });
+    }
+
+    if (value.NODE_ENV === 'production' && !value.BETTER_AUTH_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_URL'],
+        message: 'BETTER_AUTH_URL is required in production.'
+      });
+    } else if (value.BETTER_AUTH_URL && !isValidOrigin(value.BETTER_AUTH_URL)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['BETTER_AUTH_URL'],
+        message: 'BETTER_AUTH_URL must be an exact http:// or https:// origin.'
+      });
+    }
+
+    const betterAuthOrigins = (value.BETTER_AUTH_TRUSTED_ORIGINS || '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+
+    for (const origin of betterAuthOrigins) {
+      if (!isValidOrigin(origin)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['BETTER_AUTH_TRUSTED_ORIGINS'],
+          message: 'BETTER_AUTH_TRUSTED_ORIGINS must contain exact comma-separated origins.'
+        });
+        break;
+      }
+    }
+
+    if (value.NODE_ENV === 'production' && !value.JWT_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET is required in production.'
+      });
+    } else if (
+      value.JWT_SECRET &&
+      (PLACEHOLDER_PATTERN.test(value.JWT_SECRET) || /replace[_-]?me/i.test(value.JWT_SECRET))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_SECRET'],
+        message: 'Replace the JWT_SECRET placeholder with a real server-side secret.'
+      });
+    } else if (value.JWT_SECRET && value.JWT_SECRET.length < 32) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET must be at least 32 characters.'
       });
     }
 

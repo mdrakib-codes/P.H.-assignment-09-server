@@ -43,6 +43,10 @@ const importRealProductionEnv = async () => {
     'NODE_ENV',
     'MONGODB_URI',
     'CLIENT_ORIGIN',
+    'BETTER_AUTH_SECRET',
+    'BETTER_AUTH_URL',
+    'BETTER_AUTH_TRUSTED_ORIGINS',
+    'JWT_SECRET',
     'STRIPE_SECRET_KEY',
     'STRIPE_WEBHOOK_SECRET',
     'DOTENV_CONFIG_PATH',
@@ -58,6 +62,10 @@ const importRealProductionEnv = async () => {
     setEnvVar('NODE_ENV', 'production');
     setEnvVar('MONGODB_URI', LOCAL_MONGODB_URI);
     setEnvVar('CLIENT_ORIGIN', 'http://localhost:3000');
+    setEnvVar('BETTER_AUTH_SECRET', 'test_better_auth_secret_0123456789');
+    setEnvVar('BETTER_AUTH_URL', 'http://localhost:5000');
+    setEnvVar('BETTER_AUTH_TRUSTED_ORIGINS', '');
+    setEnvVar('JWT_SECRET', 'test_better_auth_secret_0123456789');
     setEnvVar('STRIPE_SECRET_KEY', 'sk_test_seed_cli_guard');
     setEnvVar('STRIPE_WEBHOOK_SECRET', 'whsec_seed_cli_guard');
     return await import(`../src/config/env.js?seed-cli-guard-${Date.now()}`);

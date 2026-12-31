@@ -444,7 +444,7 @@ test('admin route factory requires injected requireActor and has no default rout
   assert.equal('default' in adminRoutesModule, false);
 });
 
-test('default application does not mount admin routes', async () => {
+test('default application requires authentication for admin routes', async () => {
   const server = defaultApp.listen(0);
   servers.push(server);
   await new Promise((resolve) => server.once('listening', resolve));
@@ -453,8 +453,8 @@ test('default application does not mount admin routes', async () => {
     `http://127.0.0.1:${server.address().port}/api/admin/users`
   );
 
-  assert.equal(response.status, 404);
-  assert.equal(response.body.error.code, 'ROUTE_NOT_FOUND');
+  assert.equal(response.status, 401);
+  assert.equal(response.body.error.code, 'UNAUTHORIZED');
 });
 
 test('missing or malformed actor fails closed with 401 even with identity headers', async () => {

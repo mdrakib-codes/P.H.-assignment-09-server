@@ -76,3 +76,5 @@ export const adminPaymentQuerySchema = paginationSchema
   })
   .strict()
   .transform(({ amount, revenue, ...query }) => query);
+
+export const customerPaymentQuerySchema = paginationSchema.strict();

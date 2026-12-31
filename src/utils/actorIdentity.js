@@ -4,7 +4,7 @@ import { AppError } from './AppError.js';
 
 const OBJECT_ID_PATTERN = /^[0-9a-fA-F]{24}$/;
 
-const ROLE_MESSAGES = Object.freeze({
+export const ROLE_MESSAGES = Object.freeze({
   customer: 'Customer access required.',
   technician: 'Technician access required.',
   admin: 'Admin access is required.'
