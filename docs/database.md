@@ -102,6 +102,8 @@ bookings ──< payments.bookingId
 | `payments` | `payments_transaction_id_idx` | `{ transactionId: 1 }` | Transaction lookup |
 | `payments` | `payments_created_at_idx` | `{ createdAt: -1 }` | Recent payments |
 
+The Vercel entrypoint only opens the shared MongoDB connection; it does not create collections or indexes. Production must be verified separately with `listIndexes()` for all unique constraints, especially `user_email_uidx`, `bookings_active_customer_service_uidx`, `payments_booking_id_uidx` and `payments_stripe_session_id_uidx`. Missing or conflicting indexes require an approved operator procedure; do not add startup DDL to the serverless entrypoint without review.
+
 `bookings_active_customer_service_uidx` uses:
 
 ```js

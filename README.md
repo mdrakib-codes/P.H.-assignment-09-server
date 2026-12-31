@@ -1,12 +1,12 @@
 # FixMate Backend
 
-FixMate is a service-booking platform backend built as a standalone Express API with MongoDB persistence and Stripe checkout/webhook integration. This repository contains only the backend. The Next.js frontend and BetterAuth integration are intentionally postponed and are not implemented here.
+FixMate is a service-booking platform with a standalone Express API and a separate Next.js frontend in `../fixmate-client`. This directory contains the backend, including Better Auth authentication, JWT-protected APIs, MongoDB persistence and Stripe checkout/webhook integration.
 
-Current stage: S9-E final backend audit, documentation, demo seed data and completion verification. The isolated test suite passes locally. Live MongoDB/Atlas, Stripe, deployment and browser verification have not been performed and remain external requirements.
+Current status: backend implementation and automated local verification are complete. MongoDB, Better Auth, JWT role middleware, booking, service, admin, upload, and payment flows are implemented. Automated tests use isolated fixtures/provider mocks; live MongoDB, CORS, Stripe, ImgBB, and browser behavior require deployment credentials and manual verification.
 
 ## Technology Stack
 
-- Node.js `>=20`, ESM
+- Node.js `24.x`, ESM
 - Express `5.x`
 - MongoDB driver `7.x`
 - Zod `4.x`
@@ -71,7 +71,7 @@ Tests use isolated in-memory fixtures and Stripe SDK mocks. They do not require 
 
 ## API Overview
 
-The default app mounts only:
+Public and infrastructure endpoints:
 
 | Endpoint | Status |
 |---|---|
@@ -81,7 +81,7 @@ The default app mounts only:
 | `GET /api/services/:id` | Public |
 | `POST /api/payments/webhook` | Mounted Stripe webhook; signature-verified |
 
-The following implemented private route factories exist but are intentionally **not mounted** in the default app until real authentication middleware is available:
+The following private routes are mounted in the default app behind `verifyToken` and role middleware:
 
 - Customer bookings: `POST /api/bookings`, `GET /api/bookings/my`, `PATCH /api/bookings/:id/cancel`
 - Technician services: `POST /api/services`, `GET /api/services/technician`, `PATCH /api/services/:id`, `PATCH /api/services/:id/availability`, `DELETE /api/services/:id`
@@ -89,7 +89,7 @@ The following implemented private route factories exist but are intentionally **
 - Admin: `GET /api/admin/users`, `PATCH /api/admin/users/:id/role`, `GET /api/admin/services`, `PATCH /api/admin/services/:id/approval`, `GET /api/admin/bookings`, `GET /api/admin/payments`
 - Profile: `PATCH /api/users/profile`
 - ImgBB upload: `POST /api/uploads/imgbb`
-- Payments: `POST /api/payments/create-checkout-session`, `GET /api/payments/verify`
+- Payments: `POST /api/payments/create-checkout-session`, `GET /api/payments/verify`, `GET /api/payments/my`
 
 See [docs/api.md](docs/api.md) for complete endpoint contracts.
 
@@ -115,7 +115,7 @@ See [docs/stripe.md](docs/stripe.md) for details and local test procedures.
 
 ## ImgBB Setup
 
-The server reads `IMGBB_API_KEY` from validated environment configuration. Keep it out of client code and version control. The upload route is private and unmounted until real authentication is available; when deployed, missing configuration and upstream failures fail closed with sanitized responses. See [docs/environment.md](docs/environment.md) and [docs/api.md](docs/api.md).
+The server reads `IMGBB_API_KEY` from validated environment configuration. Keep it out of client code and version control. The upload route is private and mounted behind `verifyToken`; missing configuration and upstream failures fail closed with sanitized responses. See [docs/environment.md](docs/environment.md) and [docs/api.md](docs/api.md).
 
 ## Security Notes
 
@@ -129,11 +129,11 @@ The server reads `IMGBB_API_KEY` from validated environment configuration. Keep 
 
 ## Authentication Status
 
-BetterAuth is intentionally postponed. No login, JWT issuance, cookie/session verification or fake authentication bypass exists in this backend. Private route factories require a verified `req.actor` injector and remain unmounted from the default app. See [docs/authentication.md](docs/authentication.md).
+BetterAuth, session-to-JWT issuance, the named auth middleware and mounted private routes are implemented. No fake authentication or client-trusted identity header exists. See [docs/authentication.md](docs/authentication.md).
 
-## Deployment Considerations
+## Production Readiness
 
-Before deployment, an approved external procedure must verify:
+Before production can be considered ready, an approved external procedure must verify:
 
 - MongoDB/Atlas connectivity, index creation and unique-index enforcement.
 - Production CORS origins and `TRUST_PROXY`.
@@ -144,7 +144,7 @@ Before deployment, an approved external procedure must verify:
 - Any approved duplicate-booking migration against a non-production database first.
 - Deployment URLs, uptime and absence of production CORS/404/504 errors.
 
-No live production verification is claimed by this repository or this stage.
+The current public deployments are listed in the workspace root README. Production configuration values are managed outside this repository; do not add them here.
 
 ## Documentation
 

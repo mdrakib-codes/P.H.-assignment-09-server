@@ -4,7 +4,7 @@
 
 Local default: `http://localhost:5000/api`
 
-The default Express app mounts only health, public service and Stripe webhook routes. Private route factories are implemented but intentionally unmounted until real authentication is available.
+The default Express app mounts health, public service, BetterAuth, JWT token exchange, Stripe webhook and all private route factories. Private routes require `Authorization: Bearer <token>` and the role required by the endpoint.
 
 ## Response Envelopes
 
@@ -64,19 +64,19 @@ Server errors are sanitized to `500 INTERNAL_SERVER_ERROR` with no details. `GET
 | Health | `/api/health` | Yes |
 | Public services | `/api/services` | Yes |
 | Stripe webhook | `/api/payments/webhook` | Yes |
-| Customer bookings | `/api/bookings` | No; private factory |
-| Technician services | `/api/services` | No; private factory |
-| Technician bookings | `/api/bookings` | No; private factory |
-| Admin | `/api/admin` | No; private factory |
-| User profile | `/api/users` | No; private factory |
-| ImgBB upload | `/api/uploads` | No; private factory |
-| Payment checkout/verify | `/api/payments` | No; private factory |
+| Customer bookings | `/api/bookings` | Yes; `verifyToken` + `verifyCustomer` |
+| Technician services | `/api/services` | Yes; `verifyToken` + `verifyTechnician` |
+| Technician bookings | `/api/bookings` | Yes; `verifyToken` + `verifyTechnician` |
+| Admin | `/api/admin` | Yes; `verifyToken` + `verifyAdmin` |
+| User profile | `/api/users` | Yes; `verifyToken` |
+| ImgBB upload | `/api/uploads` | Yes; `verifyToken` |
+| Customer payments | `/api/payments` | Yes; `verifyToken` + `verifyCustomer` |
 
-Unmounted private routes return `404 ROUTE_NOT_FOUND` in the default app. Exception: `GET /api/services/technician` matches public `GET /api/services/:id` first and returns `400 INVALID_OBJECT_ID`.
+Missing, invalid or expired bearer tokens return `401 UNAUTHORIZED`; a valid token with the wrong role returns `403 FORBIDDEN`. `GET /api/services/technician` is mounted before public `GET /api/services/:id` so it is not treated as an ObjectId lookup.
 
 ## Actor Contract For Private Routes
 
-Private route factories require an injected `requireActor` middleware. A valid actor must contain an ObjectId/24-hex `id`, normalized `email`, role (`customer`, `technician` or `admin`) and non-empty `name`. Missing/invalid actor returns `401 UNAUTHORIZED`.
+The default app injects composed `verifyToken` and role middleware into the private route factories. A valid actor must contain an ObjectId/24-hex `id`, normalized `email`, role (`customer`, `technician` or `admin`) and non-empty `name`. Missing/invalid actor returns `401 UNAUTHORIZED`.
 
 Controllers then verify the actor against the canonical `users` collection by email: role, normalized email and database ID must match. Mismatch returns `403 FORBIDDEN`. Identity headers, request body and query parameters are never trusted for role or ownership.
 
@@ -128,7 +128,7 @@ The profile endpoint and upload endpoint accept any canonical role and derive au
 ### `PATCH /api/users/profile`
 
 - Access: any canonical verified actor (`customer`, `technician` or `admin`); own profile only.
-- Mount: implemented as a private factory and intentionally unmounted from the default app pending BetterAuth integration.
+- Mount: default app; requires a bearer token from the BetterAuth session-to-JWT bridge.
 - Body: strict optional `{ name?, image?, phone?, area?, bio? }`; at least one field is required. `image` is the profile photo URL.
 - Validation: strings are trimmed; `image` must be an HTTP(S) URL; unknown and protected fields such as `role`, `email`, `_id`, `createdAt`, `updatedAt`, status and authentication fields are rejected.
 - `200`: `{ success: true, message: "Profile updated successfully.", user }`
@@ -140,12 +140,12 @@ The profile endpoint and upload endpoint accept any canonical role and derive au
 ### `POST /api/uploads/imgbb`
 
 - Access: any canonical verified actor; actor is verified before the multipart body is parsed.
-- Mount: implemented as a private factory and intentionally unmounted from the default app pending BetterAuth integration.
+- Mount: default app; requires a bearer token from the BetterAuth session-to-JWT bridge.
 - Input: `multipart/form-data` with exactly one file field named `image`.
 - Accepted formats: JPEG (`.jpg`, `.jpeg`), PNG (`.png`), WebP (`.webp`) and GIF (`.gif`).
 - Validation: declared MIME type, file extension and magic-byte signature must agree; other fields/files are rejected; filename path separators are stripped; maximum file size is 5 MB and multipart body limit is 6 MB.
 - `200`: `{ success: true, message: "Image uploaded successfully.", image: { url, width?, height?, size? } }`
-- Errors: `400 INVALID_UPLOAD_INPUT`; `401 UNAUTHORIZED`; `403 FORBIDDEN`; `404 ROUTE_NOT_FOUND` in the default app; `413 PAYLOAD_TOO_LARGE`; `503` sanitized provider configuration/rate-limit failure; `502`/`500` sanitized upstream failure.
+- Errors: `400 INVALID_UPLOAD_INPUT`; `401 UNAUTHORIZED`; `403 FORBIDDEN`; `413 PAYLOAD_TOO_LARGE`; `503` sanitized provider configuration/rate-limit failure; `502`/`500` sanitized upstream failure.
 - Behavior: the ImgBB key is read only from validated server environment configuration, sent only in the outbound form, and never returned in responses or logs. Provider calls use a 10-second timeout. Tests inject a mocked provider and make no external calls.
 
 ## Private Customer Booking Endpoints
@@ -290,3 +290,12 @@ All admin endpoints require a verified actor and `requireAdmin`.
 - `200`: `{ success: true, message: "Payment verified successfully.", payment, booking, alreadyFulfilled }`
 - Errors: `401 UNAUTHORIZED`; `403 FORBIDDEN`; `400 INVALID_SESSION_ID`; `404 NOT_FOUND`, `PAYMENT_SESSION_NOT_FOUND`; payment conflict codes in the `409` range; provider failures sanitized.
 - Behavior: verifies Stripe session metadata, amount, currency, booking status and customer ownership; idempotent with the webhook.
+- Payment projection includes the actual `transactionId`; it omits customer email and Stripe session ID.
+
+### `GET /api/payments/my`
+
+- Actor: canonical `customer`; customer ownership is derived from the verified actor, not query input.
+- Query: optional strict pagination parameters `page` and `limit`.
+- `200`: paginated payment records containing `_id`, `bookingId`, `transactionId`, `serviceTitle`, `technicianName`, `amount`, `currency`, `paymentStatus` and `paidAt`.
+- Errors: `401 UNAUTHORIZED`; `403 FORBIDDEN`; `400 INVALID_PAYMENT_QUERY`.
+- Records are filtered to the authenticated customer's normalized email and never include customer email or Stripe session ID.

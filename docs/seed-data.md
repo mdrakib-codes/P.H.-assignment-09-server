@@ -27,7 +27,7 @@ Example demo identities:
 | Technician | `technician.noah@fixmate.demo` |
 | Customer | `customer.olivia@fixmate.demo` |
 
-These users are canonical `users` profile records only. This repository does not implement BetterAuth, passwords, session records, account records or login routes. No demo password is claimed, and no authentication credential is stored by the seed.
+These users are canonical `users` profile records only. They do not contain BetterAuth password/account/session records. No demo password is claimed, and no authentication credential is stored by the seed. Login-ready accounts must be created through BetterAuth sign-up or a separately approved account-provisioning procedure.
 
 ## Commands
 
@@ -65,7 +65,7 @@ Booking preferred dates are generated relative to the run date so they remain va
 ## Limitations
 
 - No live MongoDB or Atlas database was accessed while implementing or testing this seed.
-- Login-ready demo credentials require a future BetterAuth integration that creates secure account records outside this repository.
+- Login-ready demo credentials require secure BetterAuth account records. The seed never creates passwords or sessions.
 - The seed is intended for development/demo databases only.
 
 ## Test Evidence

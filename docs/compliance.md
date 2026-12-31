@@ -5,34 +5,33 @@ Source guide: `C:\Projects\P.H. assignment 09\FixMate\FIXMATE_PROJECT_GUIDE.md`.
 Status key:
 
 - **Implemented + mounted**: available in the default runtime.
-- **Implemented, unmounted**: code and tests exist, but default app does not expose it.
 - **Deferred / missing**: intentionally postponed or absent from this repository.
 - **External verification required**: cannot be proven by isolated local tests.
 
-Overall recommendation: **backend implementation complete with external verification required**. Frontend and BetterAuth remain intentionally postponed.
+Overall recommendation: **backend implementation complete with external verification required**. Frontend auth flows remain external; BetterAuth and private APIs are mounted in the default backend app.
 
 ## Compliance Checklist
 
 | Requirement | Status | Evidence / notes |
 |---|---|---|
-| Separate Next.js client and Express server | Partial / external | Express backend exists in this repository; client is not part of this stage. |
+| Separate Next.js client and Express server | Implemented | Independent Next.js client and Express server applications are present. |
 | MongoDB on server only | Implemented + mounted | `src/config/database.js`, `src/db/*`. |
 | Four collections: `users`, `services`, `bookings`, `payments` | Implemented + mounted | `src/db/collections.js`, `tests/database-foundation.test.js`. |
 | Database-backed validation, indexes and bounded startup ping | Implemented + mounted | `src/db/indexes.js`, `src/config/database.js`, `tests/database-foundation.test.js`. |
-| BetterAuth with MongoDB adapter and auth UI | Deferred / missing | No auth routes, UI or adapter implementation. See [authentication.md](authentication.md). |
-| `verifyToken`/`verifyCustomer`/`verifyTechnician`/`verifyAdmin` middleware | Deferred / missing as named | Replacement design uses injected `requireActor` plus DB-canonical checks; private routers remain unmounted. |
+| BetterAuth with MongoDB adapter and auth UI | Implemented | Official Better Auth handler is mounted at `/api/auth/*`; Next.js sign-up/sign-in and session reload are integrated. See [authentication.md](authentication.md). |
+| `verifyToken`/`verifyCustomer`/`verifyTechnician`/`verifyAdmin` middleware | Implemented + mounted | JWT bridge, named role middleware and private routers are mounted in `src/app.js`. |
 | Public `GET /api/services` and `GET /api/services/:id` | Implemented + mounted | `src/routes/service.routes.js`, `tests/public-services.test.js`. |
-| Technician service create/list/update/availability/delete | Implemented, unmounted | `src/routes/technician.routes.js`, `src/controllers/technician.controller.js`, `tests/technician-service.test.js`. |
-| Customer booking create/list/cancel | Implemented, unmounted | `src/routes/booking.routes.js`, `tests/booking-api.test.js`. |
-| Technician assigned bookings and status updates | Implemented, unmounted | `src/routes/technician.routes.js`, `tests/technician-booking.test.js`. |
-| Admin users/roles/services approval/bookings/payments | Implemented, unmounted | `src/routes/admin.routes.js`, `tests/admin-api.test.js`. |
+| Technician service create/list/update/availability/delete | Implemented + mounted | `src/routes/technician.routes.js`, `src/controllers/technician.controller.js`, `tests/technician-service.test.js`; router mounted before public service detail. |
+| Customer booking create/list/cancel | Implemented + mounted | `src/routes/booking.routes.js`, `tests/booking-api.test.js`. |
+| Technician assigned bookings and status updates | Implemented + mounted | `src/routes/technician.routes.js`, `tests/technician-booking.test.js`. |
+| Admin users/roles/services approval/bookings/payments | Implemented + mounted | `src/routes/admin.routes.js`, `tests/admin-api.test.js`. |
 | Active-booking uniqueness and duplicate migration tooling | Implemented + mounted | Unique partial index, `scripts/migrate-active-booking-duplicates.js`, `docs/active-booking-migration.md`, relevant tests. |
-| Stripe Checkout session creation with server-derived amount | Implemented, unmounted endpoint | `src/controllers/payment.controller.js`, `tests/payment-checkout.test.js`. |
-| Stripe verification endpoint with idempotent fulfillment | Implemented, unmounted endpoint | `payment.controller.js`, `tests/payment-webhook.test.js`. |
+| Stripe Checkout session creation with server-derived amount | Implemented + mounted endpoint | `src/controllers/payment.controller.js`, `tests/payment-checkout.test.js`. |
+| Stripe verification endpoint with idempotent fulfillment | Implemented + mounted endpoint | `payment.controller.js`, `tests/payment-webhook.test.js`. |
 | Stripe webhook signature verification and idempotency | Implemented + mounted | `src/app.js`, `src/routes/payment-webhook.routes.js`, `tests/payment-webhook.test.js`. |
-| Payment success/cancel frontend redirects | External | Backend uses redirect URLs plus `GET /api/payments/verify?session_id=...`; frontend pages are not in this repository. |
-| Profile update endpoint | Implemented, unmounted | `src/routes/user.routes.js`, `src/controllers/user.controller.js`, `tests/user-profile.test.js`; remains unmounted pending BetterAuth integration. |
-| ImgBB upload endpoint | Implemented, unmounted | `src/routes/upload.routes.js`, `src/controllers/upload.controller.js`, `src/services/imgbb.service.js`, `src/middleware/multipart.js`, `tests/upload.test.js`; validated key/mime/magic bytes, mocked provider tests, default app remains unmounted. |
+| Payment success/cancel frontend redirects | Implemented | Backend creates redirects and `GET /api/payments/verify?session_id=...`; Next.js success/cancel pages consume the server verification. |
+| Profile update endpoint | Implemented + mounted | `src/routes/user.routes.js`, `src/controllers/user.controller.js`, `tests/user-profile.test.js`. |
+| ImgBB upload endpoint | Implemented + mounted | `src/routes/upload.routes.js`, `src/controllers/upload.controller.js`, `src/services/imgbb.service.js`, `src/middleware/multipart.js`, `tests/upload.test.js`; validated key/mime/magic bytes and mocked provider tests. |
 | Zod validation and strict body/query schemas | Implemented + mounted | `src/validators/*`, validator tests. |
 | Centralized JSON responses and error handling | Implemented + mounted | `src/utils/apiResponse.js`, `src/utils/AppError.js`, `src/middleware/errorHandler.js`, `src/middleware/notFound.js`. |
 | CORS exact-origin allowlist | Implemented + mounted | `src/config/cors.js`, `tests/security-hardening.test.js`. |
@@ -45,41 +44,32 @@ Overall recommendation: **backend implementation complete with external verifica
 | Live MongoDB/Atlas connectivity | External verification required | Not accessed during this audit. |
 | Live CORS origins and deployment URLs | External verification required | Must be verified after deployment. |
 | Live Stripe checkout/webhook | External verification required | Local suite uses mocks only. |
-| Browser/frontend workflow | External / deferred | Frontend is outside this repository. |
+| Browser/frontend workflow | Implemented locally | Public, auth, dashboard, profile, upload, and payment UI are integrated; live browser behavior remains externally verifiable. |
 
-## Implemented But Not Exposed In Default App
+## Security Integration
 
-The following behavior is complete in code and tests but requires an approved authentication integration before the default app can expose it:
-
-- customer booking APIs;
-- technician service APIs;
-- technician booking APIs;
-- admin APIs;
-- profile update API;
-- ImgBB upload API;
-- checkout session creation and verification APIs.
-
-No fake authentication or temporary identity header was added. See [authentication.md](authentication.md).
+The private API routes are mounted in the default app behind Better Auth session-to-JWT issuance and named role middleware. No fake authentication or client-trusted identity header is used. See [authentication.md](authentication.md).
 
 ## Known Gaps And Inconsistencies
 
-- BetterAuth and the guide's named JWT middleware are not implemented; the backend instead defines an actor contract for future trusted middleware.
-- The ImgBB upload endpoint is implemented but not mounted until real authentication is available.
+- Live browser auth and provider credentials require real deployment configuration.
+- The ImgBB upload endpoint is mounted behind `verifyToken`; provider calls remain mocked in isolated tests.
 - Seeded users cannot authenticate until BetterAuth account creation is implemented; the seed intentionally stores no passwords or auth records.
-- Private route factories are not mounted by default.
+- Live bearer-token issuance requires a real browser session and database for end-to-end verification.
 - Webhook configuration failures are sanitized by the centralized error handler, so external callers see a generic 500-series code rather than the specific internal code.
 - In-memory rate limiting is per process and insufficient as the sole limiter for multi-instance deployments.
 - Local tests do not prove live MongoDB, Stripe, CORS, deployment or browser behavior.
 
 ## Verification Evidence
 
-Current isolated baseline: **296/296 passing**, with no skipped tests or TODO tests.
+Current isolated backend baseline: **345/345 passing**, with no skipped tests or TODO tests.
 
 Primary evidence files:
 
 - `tests/health.test.js`
 - `tests/public-services.test.js`
 - `tests/route-boundary.test.js`
+- `tests/private-routes.test.js`
 - `tests/booking-api.test.js`
 - `tests/technician-service.test.js`
 - `tests/technician-booking.test.js`
@@ -98,4 +88,4 @@ Primary evidence files:
 
 ## Final Position
 
-The backend stage can be reported complete for isolated implementation and verification. The report must explicitly state that BetterAuth/frontend work is postponed and that live MongoDB/Stripe/CORS/deployment/browser verification remains outstanding.
+The backend stage can be reported complete for isolated implementation and verification. The report must explicitly state that frontend auth flows are external and that live MongoDB/Stripe/CORS/deployment/browser verification remains outstanding.

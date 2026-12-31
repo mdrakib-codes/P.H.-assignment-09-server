@@ -1,87 +1,149 @@
 # Authentication Status
 
-## Current State
+## R1.1 Backend Foundation
 
-BetterAuth is intentionally postponed. This backend does not implement:
+This backend now mounts the official Better Auth request handler for email/password authentication:
 
-- user sign-up or sign-in routes;
-- BetterAuth MongoDB adapter setup;
-- JWT issuance or verification;
-- cookie/session verification;
-- `verifyToken`, `verifyCustomer`, `verifyTechnician` or `verifyAdmin` middleware;
-- fake login endpoints or temporary identity headers;
-- frontend authentication flows.
+- package: `better-auth@1.7.27`
+- MongoDB adapter: `@better-auth/mongo-adapter@1.7.27`
+- mount: `app.all('/api/auth/*splat', toNodeHandler(auth))`
+- health check: `GET /api/auth/ok`
 
-No production private API is mounted. The default app mounts only health, public services and the Stripe webhook.
+The handler is mounted before `express.json()` and `express.urlencoded()` so Better Auth can parse its own request bodies. The Stripe webhook keeps its raw-body route and is unchanged.
 
-Demo seed users are canonical `users` profile records only. The seed creates no passwords, sessions, accounts, verifications or login credentials, and no demo password should be claimed until BetterAuth integration exists.
+R1.2 adds a Better Auth session-to-JWT bridge and the named Express auth middleware. R1.3 mounts the private route factories. The Next.js client integration is in `../fixmate-client`.
 
-## Private Route Guard Contract
+## R1.2 JWT Bridge And Middleware
 
-Private routes are implemented as factories requiring an injected `requireActor` function:
+- `POST /api/auth/express-token` validates the Better Auth session cookie with `auth.api.getSession()`, reloads the canonical `users` record, and returns a short-lived HS256 JWT.
+- JWT claims are limited to canonical `id`, `email`, `role`, and `name`; client-supplied identity fields are ignored.
+- Private APIs should use `Authorization: Bearer <token>`; no client-trusted identity headers are accepted.
+- `verifyToken` sets `req.actor` only after signature, issuer, audience, token type, subject, and expiration checks.
+- `verifyCustomer`, `verifyTechnician`, and `verifyAdmin` reuse canonical role definitions and return 403 for wrong roles.
+- Private route factories were unmounted in R1.2 and are mounted in R1.3.
 
-- `createBookingRoutes`
-- `createTechnicianServiceRoutes`
-- `createTechnicianBookingRoutes`
-- `createAdminRoutes`
-- `createPaymentRoutes`
+## R1.3 Private API Route Mounting
 
-The factory fails closed if no `requireActor` is supplied. Tests inject a controlled middleware that sets `req.actor`; production code does not provide one.
+- The default app mounts customer booking, technician service, technician booking, admin, profile, upload and customer payment factories behind the named auth middleware.
+- `verifyToken` always runs before role middleware; wrong roles return `403` before controller logic.
+- Public health/service routes, the BetterAuth handler and the Stripe webhook keep their existing access rules.
+- The technician services router is mounted before public service detail so `GET /api/services/technician` is resolved as a private route.
+- Controllers continue to re-verify the actor against the canonical `users` collection and ignore client identity headers.
 
-A valid actor must contain:
+## Architecture
 
-- `id`: ObjectId or 24-hex string;
-- `email`: normalized email;
-- `role`: `customer`, `technician` or `admin`;
-- `name`: non-empty string.
+- `src/config/auth.js` creates the Better Auth instance and its MongoDB adapter.
+- `src/config/database.js` remains the owner of the shared `MongoClient` lifecycle.
+- `src/config/env.js` validates and normalizes auth environment settings.
+- `src/app.js` mounts the token bridge and the Better Auth Express handler at `/api/auth/*`.
+- `src/routes/auth-token.routes.js` and `src/services/token.service.js` implement session-to-JWT issuance and verification.
+- `src/middleware/verifyToken.js`, `verifyCustomer.js`, `verifyTechnician.js`, and `verifyAdmin.js` provide the named auth middleware.
+- `src/config/cors.js` applies exact-origin CORS with credentials to the auth handler.
 
-Missing or malformed actor returns `401 UNAUTHORIZED`.
+The Mongo adapter reuses the existing application connection through `connectDatabase()`, `getDb()` and `getMongoClient()`. It is deferred until the first database operation so importing the app does not require a live MongoDB connection. MongoDB transactions are enabled only when the connected topology reports a replica set or sharded cluster; standalone MongoDB runs without multi-document rollback.
 
-## Canonical Identity Checks
+The Vercel entrypoint opens the shared connection for requests but does not run collection/index DDL. Collection and index initialization remain in the local server startup lifecycle.
 
-Controllers call `requireCanonicalActor`, which verifies `req.actor` against the canonical `users` collection:
+Better Auth model mapping:
 
-- a matching user must exist by normalized email;
-- actor role must match the user role;
-- actor ID must equal `users._id`;
-- email normalization must match.
+- `user` to the existing `users` collection;
+- `account` to `accounts`;
+- `session` to `sessions`;
+- `verification` to `verifications`.
 
-Mismatch returns `403 FORBIDDEN`. Role-specific controllers then apply additional ownership checks:
+The existing canonical `users.role` field is preserved. Better Auth exposes a safe `signupRole` input that maps to the physical `role` field. `phone`, `area` and `bio` are registered as optional additional user fields; they are not accepted during public signup and remain managed through the canonical profile API.
 
-- customers can only view/cancel/pay for their own bookings;
-- technicians can only edit their own services and assigned bookings;
-- admins cannot change their own role;
-- payment verification also checks Stripe metadata email against the canonical customer.
+Email/password registration requires a password of 6 to 128 characters with at least one uppercase and one lowercase letter. Better Auth enforces the length, while `hashPasswordWithAssignmentRules` enforces complexity through the Better Auth password hash hook before a credential record is linked. Default Better Auth password verification remains unchanged.
 
-Identity headers, request body fields and query fields are never trusted for identity or role. Query overrides such as `customerEmail`, `technicianEmail`, `amount` and `revenue` are stripped.
+## Environment Variables
 
-## Why Private Routes Are Unmounted
+Add these names to the server environment:
 
-Mounting private routes without real authentication would expose them or require a fake actor. Both are unacceptable. The routes therefore remain unmounted until a trusted authentication layer exists.
+- `BETTER_AUTH_SECRET`: server-side signing/encryption secret. Required in production, minimum 32 characters.
+- `BETTER_AUTH_URL`: API base URL, not the Next.js origin. Required in production.
+- `BETTER_AUTH_TRUSTED_ORIGINS`: optional comma-separated exact origins in addition to `CLIENT_ORIGIN`/`CLIENT_ORIGINS`.
+- `JWT_SECRET`: server-side HS256 signing secret. Required in production, minimum 32 characters.
+- `JWT_TTL_SECONDS`: access token lifetime in seconds, default `900`.
 
-In the default app, unmounted private paths return `404 ROUTE_NOT_FOUND`. The one caveat is `GET /api/services/technician`, which is matched by public `GET /api/services/:id` and returns `400 INVALID_OBJECT_ID`.
+Existing names still apply:
 
-## Future Integration Requirements
+- `CLIENT_ORIGIN`
+- `CLIENT_ORIGINS`
+- `MONGODB_URI`
+- `MONGODB_DNS_SERVERS`
+- `STRIPE_SECRET_KEY`
+- `STRIPE_WEBHOOK_SECRET`
+- `IMGBB_API_KEY`
+- `TRUST_PROXY`
+- `RATE_LIMIT_ENABLED`
+- rate-limit settings
 
-To expose private routes safely, an approved follow-up must:
+Never commit real secret values. Set production values in the runtime environment or Vercel project settings.
 
-1. Implement real BetterAuth authentication with MongoDB persistence.
-2. Verify the authenticated session/cookie/JWT on the backend.
-3. Map the authenticated user to a canonical `users` record.
-4. Provide a trusted `requireActor` middleware that populates `req.actor` only from verified server-side identity.
-5. Mount the private factories with that middleware.
-6. Align frontend cookie/CORS/credentials behavior with `src/config/cors.js`.
-7. Add live integration tests for login, role changes, protected routes and ownership boundaries.
-8. Keep the existing canonical identity checks; do not replace them with client-supplied identity.
+## Trusted Origins and CORS
 
-No fake identity bypass should be added for convenience.
+- CORS allows only exact origins from `CLIENT_ORIGIN`/`CLIENT_ORIGINS`; wildcard origins are rejected.
+- `credentials: true` is enabled for cookie-based Better Auth sessions.
+- Better Auth receives the exact CORS origins plus `BETTER_AUTH_URL` and `BETTER_AUTH_TRUSTED_ORIGINS` as trusted origins.
+- Keep `BETTER_AUTH_TRUSTED_ORIGINS` empty unless an origin is intentionally trusted by both layers.
+- Allowed methods include `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS` and `HEAD`.
+- Local development defaults are `http://localhost:3000` and `http://127.0.0.1:3000`.
+
+## Cookie Behavior
+
+- Cookie issuance is managed by Better Auth.
+- Secure cookies are explicitly enabled in production and disabled for local/test use.
+- Browser clients must send requests with `credentials: 'include'`.
+- Cross-origin cookie behavior depends on actual domains, proxy headers, HTTPS and hosting configuration. Production cross-origin cookie behavior has not been verified in this repository.
+
+## Signup Role Rules
+
+Public signup supports only `customer` and `technician`.
+
+- Omitted `signupRole` becomes `customer`.
+- `customer` and `technician` are accepted after case/whitespace normalization.
+- `admin`, unknown values and malformed role values become `customer`.
+- A client-submitted direct `role` field is ignored.
+- Changing `signupRole` through Better Auth user updates is rejected by a database hook.
+
+Admin accounts remain server-provisioned only through a trusted server-side operation against the canonical `users` collection. No public admin signup, fake admin credential or admin provisioning endpoint exists.
+
+## Local Setup
+
+1. Copy `.env.example` to `.env`.
+2. Set `MONGODB_URI` and a generated `BETTER_AUTH_SECRET` of at least 32 characters.
+3. Keep `BETTER_AUTH_URL=http://localhost:5000` for the default local server.
+4. Set `CLIENT_ORIGIN=http://localhost:3000`.
+5. Start the API and call `GET http://localhost:5000/api/auth/ok`.
+
+Seed users are canonical profile records only. They do not contain passwords, account records or sessions, so no seeded demo credential should be claimed. Login-ready accounts must be provisioned through BetterAuth or the public sign-up flow.
+
+## Vercel
+
+Set these project settings without printing values:
+
+- `BETTER_AUTH_SECRET`
+- `BETTER_AUTH_URL`
+- `BETTER_AUTH_TRUSTED_ORIGINS`
+- `JWT_SECRET`
+- `CLIENT_ORIGIN`/`CLIENT_ORIGINS`
+- `MONGODB_URI`
+- existing Stripe and ImgBB settings
+
+The host must forward `/api/auth/*` to the Express API. No deployment was performed as part of this stage.
+
+## Remaining Limitations
+
+- Live Better Auth session-to-JWT flow requires manual verification with a real database and browser cookies.
+- Google sign-in is exposed by the frontend, but the server does not configure a Google social provider; it remains optional and is not ready to use.
+- No public or server-side admin provisioning endpoint exists.
+- Production cross-origin cookies and Vercel behavior require manual verification.
 
 ## Test Evidence
 
-- `tests/route-boundary.test.js`: verifies mounted surface, unmounted private routers and factory fail-closed behavior.
-- `tests/booking-api.test.js`: customer role and ownership checks.
-- `tests/technician-service.test.js`: technician service ownership.
-- `tests/technician-booking.test.js`: assigned technician checks.
-- `tests/admin-api.test.js`: admin role checks and self-role-change prevention.
-- `tests/payment-checkout.test.js`: canonical customer actor checks for checkout.
-- `tests/payment-webhook.test.js`: customer ownership and metadata checks for verification.
+- `tests/env.validator.test.js`: auth env validation and documented variable names.
+- `tests/auth-foundation.test.js`: Better Auth config, role restrictions, trusted origins, handler mount and CORS behavior.
+- `tests/auth-middleware.test.js`: token issuance, signature/expiration failures, canonical actor checks and role authorization.
+- `tests/private-routes.test.js`: mounted private routes, unauthenticated and wrong-role rejection, route ordering and public-route preservation.
+- `tests/route-boundary.test.js`: public-route boundary after private mounting, webhook behavior and route-factory guards.
+- Existing controller/repository tests continue to verify canonical identity checks for the mounted private factories.

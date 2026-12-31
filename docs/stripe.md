@@ -11,8 +11,9 @@ Configuration is documented in [environment.md](environment.md). API contracts a
 | Endpoint | Status |
 |---|---|
 | `POST /api/payments/webhook` | Mounted by default |
-| `POST /api/payments/create-checkout-session` | Implemented as private factory; unmounted by default |
-| `GET /api/payments/verify` | Implemented as private factory; unmounted by default |
+| `POST /api/payments/create-checkout-session` | Mounted by default; customer bearer token required |
+| `GET /api/payments/verify` | Mounted by default; customer bearer token required |
+| `GET /api/payments/my` | Mounted by default; customer bearer token required |
 | `/payment/success`, `/payment/cancel` | Frontend redirect URLs only; not backend endpoints |
 
 ## Required Configuration
@@ -54,7 +55,7 @@ ${origin}/payment/cancel
 - If a payment already exists for the session, the server reuses it and reconciles the booking.
 - Otherwise the session is retrieved from Stripe.
 - Fulfillment validates:
-  - session id/object/mode;
+  - session ID/object, `mode === "payment"` and `status === "complete"`;
   - `payment_status === "paid"`;
   - metadata `bookingId` and canonical `customerEmail`;
   - booking ownership and `status === "completed"`;
@@ -73,6 +74,7 @@ Repeated verification is safe and returns `alreadyFulfilled: true` when fulfillm
 - Empty/non-buffer body, missing signature or invalid signature returns `400`.
 - Unsupported event types return `200` with `ignored: true`.
 - Unpaid sessions are ignored.
+- Fulfillment requires a `checkout.session` object with `mode === "payment"`, `status === "complete"` and `payment_status === "paid"`.
 - Supported events:
   - `checkout.session.completed`
   - `checkout.session.async_payment_succeeded`
@@ -100,14 +102,20 @@ Response is intentionally minimal:
 - The persisted `transactionId` is `session.payment_intent || session.id`.
 - `paidAt` is derived from `session.created` seconds when valid.
 
+## Customer Payment History
+
+- `GET /api/payments/my` returns paginated records filtered by the canonical authenticated customer's normalized email. No customer ID/email ownership filter is accepted.
+- Each record exposes the payment record ID, booking ID, actual transaction ID, service and technician names, amount, currency, payment status and paid date.
+- Customer email and Stripe Checkout session ID remain private.
+
 ## Response Redaction
 
 Payment verification returns only:
 
-- Payment: `bookingId`, `serviceTitle`, `amount`, `currency`, `paymentStatus`, `paidAt`.
+- Payment: `bookingId`, `serviceTitle`, `transactionId`, `amount`, `currency`, `paymentStatus`, `paidAt`.
 - Booking: `_id`, `serviceTitle`, `status`, `finalAmount`, `paymentStatus`.
 
-It does not return `stripeSessionId`, `transactionId` or customer email.
+It does not return `stripeSessionId` or customer email.
 
 ## Important Error Codes
 
